@@ -1,0 +1,28 @@
+---
+# Главный плейбук -- порядок применения ролей КРИТИЧЕН:
+# 1. common на ВСЕХ узлах (containerd, kubeadm, отключение swap)
+# 2. control-plane -- kubeadm init, установка Cilium, создание токена
+# 3. worker -- kubeadm join, ТОЛЬКО ПОСЛЕ полного завершения шага 2
+#
+# Это два ОТДЕЛЬНЫХ play, а не один play на группу "k8s_cluster" -- если
+# бы control-plane и worker выполнялись в одном play параллельно, worker
+# мог бы попытаться присоединиться раньше, чем control-plane успел создать
+# токен, которого ещё не существует.
+
+- name: Подготовить ОС на всех узлах кластера
+  hosts: k8s_cluster
+  become: true
+  roles:
+    - common
+
+- name: Инициализировать control-plane
+  hosts: control_plane
+  become: true
+  roles:
+    - control-plane
+
+- name: Присоединить worker-узлы к кластеру
+  hosts: workers
+  become: true
+  roles:
+    - worker

@@ -1,0 +1,14 @@
+# ШАБЛОН. Скопируйте в terraform.tfvars (тот файл в .gitignore) и
+# подставьте настоящие значения:
+#
+#   cp terraform.tfvars.example terraform.tfvars
+#
+# Тот же паттерн разделения "публичный/секретный", что использовался для
+# пароля Grafana и токена Telegram-бота на протяжении всего проекта.
+
+proxmox_endpoint  = "https://192.168.50.155:8006/"
+proxmox_api_token = "terraform@pve!terraform-token=CHANGE-ME-your-real-token-secret"
+
+# Публичный ключ, а не приватный -- содержимое файла ~/.ssh/id_ed25519.pub
+# (или id_rsa.pub), не самого приватного ключа.
+ssh_public_key = "ssh-ed25519 AAAA... your-email@example.com"

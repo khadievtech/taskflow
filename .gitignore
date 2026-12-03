@@ -50,3 +50,17 @@ infra/k8s/base/*-secret.yaml
 infra/k8s/observability/00-kube-prometheus-values.local.yaml
 infra/k8s/observability/10-alertmanager-values.local.yaml
 charts/taskflow/values-secrets.yaml
+
+# Terraform: токен Proxmox и локальное состояние.
+# .terraform.lock.hcl НЕ игнорируем: его принято коммитить.
+terraform/proxmox/terraform.tfvars
+terraform/proxmox/.terraform/
+terraform/proxmox/*.tfstate
+terraform/proxmox/*.tfstate.backup
+
+# macOS
+.DS_Store
+
+# Лок-файл Terraform коммитим: он фиксирует версию провайдера.
+# Заготовка выше (.terraform.lock.hcl) осталась с Phase 8.
+!terraform/proxmox/.terraform.lock.hcl

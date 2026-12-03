@@ -1,0 +1,137 @@
+---
+# Роль "common" -- одинакова для control-plane и worker: всё, что нужно
+# ЛЮБОМУ узлу kubeadm-кластера до появления самого Kubernetes.
+
+- name: Отключить swap (обязательное требование kubeadm)
+  ansible.builtin.command: swapoff -a
+  when: ansible_swaptotal_mb > 0
+  changed_when: true
+
+- name: Убрать swap из fstab, чтобы не включился обратно после перезагрузки
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s.*)$'
+    replace: '# \1'
+
+- name: Загрузить модули ядра overlay и br_netfilter
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - overlay
+    - br_netfilter
+
+- name: Обеспечить загрузку модулей при каждой перезагрузке
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+    mode: "0644"
+
+- name: Настроить sysctl для сетевого моста и форвардинга
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/k8s.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables  = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward                 = 1
+    mode: "0644"
+
+- name: Применить sysctl без перезагрузки
+  ansible.builtin.command: sysctl --system
+  changed_when: true
+
+- name: Установить зависимости для добавления репозиториев по HTTPS
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gpg
+    state: present
+    update_cache: true
+
+- name: Установить containerd
+  ansible.builtin.apt:
+    name: containerd
+    state: present
+
+- name: Создать каталог /etc/containerd
+  # Пакет containerd НЕ создаёт этот каталог автоматически на данной
+  # версии Ubuntu -- реальная находка: "Directory nonexistent" при
+  # попытке перенаправить вывод в несуществующий путь.
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: "0755"
+
+- name: Сгенерировать конфиг containerd по умолчанию
+  ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+  args:
+    creates: /etc/containerd/config.toml
+
+- name: Включить SystemdCgroup в containerd
+  # КРИТИЧНО: без совпадения cgroup-драйвера у containerd и kubelet
+  # kubeadm init падает с трудноинтерпретируемой ошибкой -- реальная,
+  # задокументированная в нескольких независимых источниках проблема.
+  ansible.builtin.replace:
+    path: /etc/containerd/config.toml
+    regexp: 'SystemdCgroup = false'
+    replace: 'SystemdCgroup = true'
+  notify: Перезапустить containerd
+
+- name: Установить python3-debian -- зависимость модуля deb822_repository
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+
+- name: Добавить репозиторий Kubernetes (формат DEB822)
+  # deb822_repository -- актуальный модуль, найден при helm-lint... т.е.
+  # при ansible-playbook --syntax-check: старый apt_repository помечен
+  # deprecated, будет удалён в ansible-core 2.25. Новый модуль умеет
+  # скачать ключ подписи по прямой ссылке сам, без отдельного get_url.
+  #
+  # suites: [/] -- специфика ИМЕННО репозитория pkgs.k8s.io: он не
+  # использует традиционные codename-suites дистрибутива (jammy, noble),
+  # а отдаёт пакеты из корня по этому пути. Подтверждено официальным
+  # примером в документации модуля.
+  ansible.builtin.deb822_repository:
+    name: kubernetes
+    types: [deb]
+    uris: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/"
+    signed_by: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/Release.key"
+    suites: [/]
+    state: present
+  register: k8s_repo
+
+- name: Обновить кэш apt после добавления репозитория
+  # deb822_repository, в отличие от apt_repository, НЕ обновляет кэш сам --
+  # прямо указано в документации модуля.
+  ansible.builtin.apt:
+    update_cache: true
+  when: k8s_repo.changed
+
+- name: Установить kubelet, kubeadm, kubectl
+  ansible.builtin.apt:
+    name:
+      - "kubelet"
+      - "kubeadm"
+      - "kubectl"
+    state: present
+    update_cache: true
+
+- name: Закрепить версии -- не давать unattended-upgrade сменить минорную версию
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl
+
+- name: Включить и запустить kubelet
+  ansible.builtin.systemd:
+    name: kubelet
+    enabled: true
+    state: started
