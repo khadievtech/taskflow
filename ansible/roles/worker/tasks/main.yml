@@ -1,0 +1,24 @@
+---
+# Роль только для worker-узлов: kubeadm join, используя команду,
+# сохранённую ролью control-plane на шаге раньше в том же прогоне плейбука.
+
+- name: Проверить, присоединён ли узел уже
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: kubelet_conf
+
+- name: Прочитать команду присоединения, сохранённую control-plane
+  # become: false ОБЯЗАТЕЛЕН -- та же находка, что и в роли control-plane:
+  # delegate_to переносит выполнение на ваш Mac, а наследуемый
+  # become: true пытается там выполнить sudo и падает на запросе пароля.
+  # Чтение файла из /tmp не требует повышенных прав.
+  ansible.builtin.slurp:
+    src: /tmp/kubeadm_join_command.sh
+  register: join_command_file
+  delegate_to: localhost
+  become: false
+  when: not kubelet_conf.stat.exists
+
+- name: Выполнить kubeadm join
+  ansible.builtin.command: "{{ join_command_file.content | b64decode }}"
+  when: not kubelet_conf.stat.exists
